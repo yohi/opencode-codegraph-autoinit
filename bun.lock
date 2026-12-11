@@ -1,0 +1,8 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "@yohi/opencode-codegraph-autoinit" }
+  },
+  "packages": {}
+}
