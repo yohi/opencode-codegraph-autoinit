@@ -72,26 +72,50 @@ async function workspace(input: Input, env: NodeJS.ProcessEnv) {
   return { root, gitDir };
 }
 
-async function inspect(root: string, env: NodeJS.ProcessEnv, warn: (s: string) => Result): Promise<Result | undefined> {
+// Presence only: never run a CodeGraph command against pre-existing data.
+async function inspectExisting(root: string, warn: (s: string) => Result): Promise<Result | undefined> {
   const data = await entry(join(root, DATA));
   if (!data) return undefined;
   if (!data.isDirectory()) return warn("existing .codegraph is not a regular directory; left untouched");
   const db = await entry(join(root, DATA, "codegraph.db"));
-  if (!db?.isFile() || db.size === 0) return warn("existing .codegraph has no usable database; left untouched");
-  // Status is read-only in the inspected upstream CLI. Never interpret a
-  // status failure or an ancestor's index as permission to initialize.
+  if (!db?.isFile() || db.size === 0) return warn("existing .codegraph has no regular nonempty database; left untouched");
+  // Existence is not a statement about schema, completeness or health.
+  return "existing";
+}
+
+// Called only after our own init child exits successfully. Upstream status
+// can create or update .gitignore even when the database is opened read-only.
+async function verifyNewIndex(root: string, env: NodeJS.ProcessEnv, warn: (s: string) => Result): Promise<Result> {
+  if (await inspectExisting(root, warn) !== "existing") return "warning";
   try {
     const status = JSON.parse(await output("codegraph", ["status", "--json", root], root, env));
     if (status.initialized !== true || status.projectPath !== root ||
         status.indexPath !== join(root, DATA) || status.worktreeMismatch) {
-      return warn("existing CodeGraph identity or state is unverified; left untouched");
+      return warn("new CodeGraph identity or state is unverified");
     }
     if (status.rebuildInProgress === true) return "busy";
-    if (status.index?.state !== "complete") return warn("existing index is incomplete or unknown; left untouched");
+    if (status.index?.state !== "complete") return warn("new index is incomplete or unknown; no automatic repair");
     return "existing";
   } catch {
-    return warn("existing index status unavailable; left untouched");
+    return warn("new index status unavailable; no automatic repair");
   }
+}
+
+// Inspect this Worktree's index before permitting any CodeGraph CLI.
+async function initializationGuard(root: string, env: NodeJS.ProcessEnv, warn: (s: string) => Result): Promise<Result | undefined> {
+  const existing = await inspectExisting(root, warn);
+  if (existing) return existing;
+  try {
+    const tracked = await output("git", ["ls-files", "-z", "--", DATA], root, env);
+    if (tracked.length !== 0) return warn("Git index contains .codegraph paths; left untouched");
+    // A staged deletion is absent from ls-files but is still a user deletion.
+    const deleted = await output("git", ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "--diff-filter=D", "-z", "--", DATA], root, env);
+    if (deleted.length !== 0) return warn("Git index contains staged .codegraph deletions; left untouched");
+  } catch {
+    return warn("Git tracked-path check failed; initialization skipped");
+  }
+  // Recheck filesystem after Git queries, still holding the Worktree lock.
+  return inspectExisting(root, warn);
 }
 
 function initialize(root: string, env: NodeJS.ProcessEnv): Promise<boolean> {
@@ -127,7 +151,7 @@ export async function autoinit(input: Input): Promise<Result> {
     }
     try {
       if (stopped()) return "skipped";
-      const after = await inspect(root, env, warn);
+      const after = await initializationGuard(root, env, warn);
       if (after) return after;
       let help: string;
       try { help = await output("codegraph", ["init", "--help"], root, env); }
@@ -137,13 +161,13 @@ export async function autoinit(input: Input): Promise<Result> {
       if (!/(^|\s)--yes(?=\s|,|$)/m.test(help) ||
           !/(^|\s)--local-only(?=\s|,|$)/m.test(help)) return warn("CodeGraph CLI lacks required flags");
       if (stopped()) return "skipped";
-      // Recheck after the capability probe to reduce races with manual init.
-      const recheck = await inspect(root, env, warn);
+      // Recheck both Git index and filesystem after the capability probe.
+      const recheck = await initializationGuard(root, env, warn);
       if (recheck) return recheck;
       if (stopped()) return "skipped";
       log("initializing CodeGraph for current Worktree");
       if (!await initialize(root, env)) return warn("CodeGraph init failed; no automatic repair");
-      const verified = await inspect(root, env, warn);
+      const verified = await verifyNewIndex(root, env, warn);
       if (verified !== "existing") return warn("init exited successfully but completed index is not verified");
       log("CodeGraph initialization complete");
       return "initialized";

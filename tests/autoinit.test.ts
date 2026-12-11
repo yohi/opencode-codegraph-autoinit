@@ -18,13 +18,15 @@ const fixture = async () => {
   git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "initial");
   await mkdir(join(root, "src"));
   const logFile = join(base, "calls");
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: bin + ":" + process.env.PATH, CALLS: logFile };
+  const cliLog = join(base, "cli-calls");
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: bin + ":" + process.env.PATH, CALLS: logFile, CLI_CALLS: cliLog };
   delete env.CODEGRAPH_DIR;
   delete env.CODEGRAPH_NO_WATCH;
   const cli = join(bin, "codegraph");
   await writeFile(cli, `#!/bin/sh
 set -eu
 test "$CODEGRAPH_TELEMETRY" = 0
+printf '%s %s\\n' "$1" "$2" >> "$CLI_CALLS"
 case "$1" in
   init)
     if [ "$2" = "--help" ]; then printf '%s\\n' ' -y, --yes   --local-only '; exit 0; fi
@@ -38,6 +40,8 @@ case "$1" in
     ;;
   status)
     test "$2" = "--json" && test "$3" = "$PWD"
+    # Model upstream validateDirectory()/ensureGitignore() writes.
+    printf 'status-side-effect' > .codegraph/.gitignore
     printf '{"initialized":true,"projectPath":"%s","indexPath":"%s/.codegraph","index":{"state":"%s"}}\\n' "$PWD" "$PWD" "\${INDEX_STATE:-complete}"
     ;;
   *) exit 9 ;;
@@ -49,15 +53,22 @@ esac
     try { return (await readFile(logFile, "utf8")).trim().split("\n").filter(Boolean); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
   };
-  return { base, root, bin, env, git, run, calls, cli };
+  const cliCalls = async () => {
+    try { return (await readFile(cliLog, "utf8")).trim().split("\n").filter(Boolean); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+  };
+  return { base, root, bin, env, git, run, calls, cli, cliCalls };
 };
 
 test("initializes once at Worktree root and skips existing index", async () => {
   const f = await fixture();
   try {
     assert.equal(await f.run(), "initialized");
+    assert.deepEqual(await f.cliCalls(), ["init --help", "init --yes", "status --json"]);
+    assert.equal(await readFile(join(f.root, ".codegraph/.gitignore"), "utf8"), "status-side-effect");
     assert.equal(await f.run(), "existing");
     assert.deepEqual(await f.calls(), [f.root]);
+    assert.deepEqual(await f.cliCalls(), ["init --help", "init --yes", "status --json"]);
   } finally { await rm(f.base, { recursive: true, force: true }); }
 });
 
@@ -92,17 +103,84 @@ test("linked Worktree has its own index and lock", async () => {
   } finally { await rm(f.base, { recursive: true, force: true }); }
 });
 
-test("existing partial or symlink index is never repaired", async () => {
+test("existing data, incomplete DB and symlinks never invoke any CodeGraph CLI", async () => {
   const f = await fixture();
   try {
-    await mkdir(join(f.root, ".codegraph"));
+    const data = join(f.root, ".codegraph");
+    const db = join(data, "codegraph.db");
+    const ignore = join(data, ".gitignore");
+    await mkdir(data);
     assert.equal(await f.run(), "warning");
-    await writeFile(join(f.root, ".codegraph/codegraph.db"), "fixture");
-    assert.equal(await f.run({ env: { ...f.env, INDEX_STATE: "partial" } }), "warning");
-    await rm(join(f.root, ".codegraph"), { recursive: true });
-    await symlink(f.base, join(f.root, ".codegraph"));
+    await writeFile(db, "");
+    assert.equal(await f.run(), "warning");
+    // A nonempty DB is only evidence of presence, even if corrupt or partial.
+    await writeFile(db, "fixture-partial");
+    assert.equal(await f.run({ env: { ...f.env, INDEX_STATE: "partial" } }), "existing");
+    assert.equal(await readFile(db, "utf8"), "fixture-partial");
+    await assert.rejects(readFile(ignore), { code: "ENOENT" });
+    await writeFile(ignore, "user-owned ignore");
+    assert.equal(await f.run(), "existing");
+    assert.equal(await readFile(ignore, "utf8"), "user-owned ignore");
+    assert.equal(await readFile(db, "utf8"), "fixture-partial");
+    await rm(db);
+    await symlink(ignore, db);
+    assert.equal(await f.run(), "warning");
+    assert.equal(await readFile(ignore, "utf8"), "user-owned ignore");
+    await rm(data, { recursive: true });
+    await writeFile(data, "user-owned file");
+    assert.equal(await f.run(), "warning");
+    assert.equal(await readFile(data, "utf8"), "user-owned file");
+    await rm(data);
+    await symlink(f.base, data);
     assert.equal(await f.run(), "warning");
     assert.deepEqual(await f.calls(), []);
+    assert.deepEqual(await f.cliCalls(), []);
+  } finally { await rm(f.base, { recursive: true, force: true }); }
+});
+
+test("fresh init still verifies completion and does not retry an incomplete index", async () => {
+  const f = await fixture();
+  try {
+    assert.equal(await f.run({ env: { ...f.env, INDEX_STATE: "partial" } }), "warning");
+    assert.deepEqual(await f.cliCalls(), ["init --help", "init --yes", "status --json"]);
+    assert.equal(await f.run(), "existing");
+    assert.deepEqual(await f.cliCalls(), ["init --help", "init --yes", "status --json"]);
+    assert.deepEqual(await f.calls(), [f.root]);
+  } finally { await rm(f.base, { recursive: true, force: true }); }
+});
+
+test("tracked .codegraph deletion, unstaged or staged, is never recreated", async () => {
+  const f = await fixture();
+  try {
+    const data = join(f.root, ".codegraph");
+    await mkdir(data);
+    await writeFile(join(data, ".gitignore"), "tracked\n");
+    f.git("add", "--", ".codegraph");
+    f.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "track index metadata");
+    await rm(data, { recursive: true });
+    for (const staged of [false, true]) {
+      if (staged) f.git("add", "-u", "--", ".codegraph");
+      const index = await readFile(join(f.root, ".git/index"));
+      const state = f.git("status", "--porcelain=v1", "-z");
+      assert.equal(await f.run(), "warning");
+      assert.deepEqual(await readFile(join(f.root, ".git/index")), index);
+      assert.deepEqual(f.git("status", "--porcelain=v1", "-z"), state);
+      await assert.rejects(readFile(join(data, ".gitignore")), { code: "ENOENT" });
+      assert.deepEqual(await f.cliCalls(), []);
+    }
+    assert.deepEqual(await f.calls(), []);
+  } finally { await rm(f.base, { recursive: true, force: true }); }
+});
+
+test("Git tracked-path query failure is fail-closed", async () => {
+  const f = await fixture();
+  try {
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    await writeFile(join(f.bin, "git"), '#!/bin/sh\nif [ "$1" = ls-files ]; then exit 17; fi\nexec "$REAL_GIT" "$@"\n', { mode: 0o700 });
+    assert.equal(await f.run({ env: { ...f.env, REAL_GIT: realGit } }), "warning");
+    assert.deepEqual(await f.cliCalls(), []);
+    assert.deepEqual(await f.calls(), []);
+    await assert.rejects(readFile(join(f.root, ".codegraph/codegraph.db")), { code: "ENOENT" });
   } finally { await rm(f.base, { recursive: true, force: true }); }
 });
 
