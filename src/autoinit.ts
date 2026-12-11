@@ -119,16 +119,6 @@ export async function autoinit(input: Input): Promise<Result> {
     const scope = await workspace(input, env);
     if (!scope || stopped()) return "skipped";
     const { root, gitDir } = scope;
-    const before = await inspect(root, env, warn);
-    if (before) return before;
-    let help: string;
-    try { help = await output("codegraph", ["init", "--help"], root, env); }
-    catch (error) {
-      return errorCode(error) === "ENOENT" ? "skipped" : warn("CodeGraph CLI capability check failed");
-    }
-    if (!/(^|\s)--yes(?=\s|,|$)/m.test(help) ||
-        !/(^|\s)--local-only(?=\s|,|$)/m.test(help)) return warn("CodeGraph CLI lacks required flags");
-    if (stopped()) return "skipped";
     const lock = join(gitDir, LOCK);
     try { await mkdir(lock, { mode: 0o700 }); }
     catch (error) {
@@ -139,6 +129,17 @@ export async function autoinit(input: Input): Promise<Result> {
       if (stopped()) return "skipped";
       const after = await inspect(root, env, warn);
       if (after) return after;
+      let help: string;
+      try { help = await output("codegraph", ["init", "--help"], root, env); }
+      catch (error) {
+        return errorCode(error) === "ENOENT" ? "skipped" : warn("CodeGraph CLI capability check failed");
+      }
+      if (!/(^|\s)--yes(?=\s|,|$)/m.test(help) ||
+          !/(^|\s)--local-only(?=\s|,|$)/m.test(help)) return warn("CodeGraph CLI lacks required flags");
+      if (stopped()) return "skipped";
+      // Recheck after the capability probe to reduce races with manual init.
+      const recheck = await inspect(root, env, warn);
+      if (recheck) return recheck;
       if (stopped()) return "skipped";
       log("initializing CodeGraph for current Worktree");
       if (!await initialize(root, env)) return warn("CodeGraph init failed; no automatic repair");
@@ -147,7 +148,7 @@ export async function autoinit(input: Input): Promise<Result> {
       log("CodeGraph initialization complete");
       return "initialized";
     } finally {
-      // Do not recursively remove anything, including a replaced lock.
+      // Only remove an empty directory; never recursively remove anything.
       // A hard-killed process leaves a conservative manual-recovery lock.
       try { await rmdir(lock); }
       catch { log("could not remove initialization lock; manual inspection required"); }

@@ -28,8 +28,8 @@ GitHub Packagesへの公開後は `@yohi/opencode-codegraph-autoinit@0.1.0` を�
 ## 動作
 
 1. OpenCodeの `ctx.location.project.directory` と `ctx.location.directory` を使用し、Gitの実際のWorktreeルートと一致することを確認。
-2. 既存の `.codegraph` は上書きしない。通常DBの状態だけを読み取り、異常・不明は警告して終了。
-3. Worktree固有のGitメタデータ内に `opencode-codegraph-autoinit.lock` ディレクトリを原子的に作成し、状態を再確認。
+2. Worktree固有のGitメタデータ内に `opencode-codegraph-autoinit.lock` ディレクトリを原子的に作成。
+3. ロック保持中に既存の `.codegraph` を確認。上書きせず、通常DBの状態だけを読み取り、異常・不明は警告して終了。CLI能力確認後も再確認する。
 4. 未作成時だけ `CODEGRAPH_TELEMETRY=0 codegraph init --yes --local-only <root>` を非対話で実行。成功は `status --json` の同一root・completeで確認。
 5. 子プロセス終了後にロックを解除する。OpenCodeの起動を待たせない。プラグインのアンロード時は未開始の処理を停止し、実行中のCLIは終了までロックを保持する。
 
