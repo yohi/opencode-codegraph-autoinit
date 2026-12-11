@@ -66,7 +66,7 @@ test("two independent processes contend for one Worktree lock", async () => {
   try {
     const worker = new URL("./worker.ts", import.meta.url).pathname;
     const child = () => new Promise<string>((resolve, reject) => {
-      const args = process.versions.bun ? [worker, f.root] : ["--experimental-strip-types", worker, f.root];
+      const args = ("bun" in process.versions) ? [worker, f.root] : ["--experimental-strip-types", worker, f.root];
       const p = spawn(process.execPath, args, { env: f.env, stdio: ["ignore", "pipe", "pipe"] });
       let out = "", err = "";
       p.stdout.on("data", (c) => { out += c; });

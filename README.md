@@ -43,8 +43,8 @@ GitHub Packagesへの公開後は `@yohi/opencode-codegraph-autoinit@0.1.0` を�
 - 子プロセスに初期化タイムアウトを設けない。大規模リポジトリでは時間がかかる。初期化中のMCP利用可否・再接続は実機未確認。プラグインはMCPを操作しない。
 - `opencode serve` のプロセス起動そのものではなくLocation初期化時に実行される。
 - 初回インデックス構築に失敗した場合、OpenCodeの利用を阻害しない。警告はstderrに出力される。
-- 依存パッケージなし。v2.4.2のPlugin.defineがidentity関数で、ホストがdefault exportのidとsetupを構造的に検証することを[ソース](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/module.ts)で確認したため、SDKをバンドルしない。
+- ランタイム依存パッケージなし（開発時のみTypeScriptとNode型定義を使用）。v2.4.2のPlugin.defineがidentity関数で、ホストがdefault exportのidとsetupを構造的に検証することを[ソース](https://github.com/anomalyco/opencode/blob/v2.4.2/packages/core/src/plugin/module.ts)で確認したため、SDKをバンドルしない。
 
 ## CI / 配布
 
-共通CI（yohi/.githubの固定SHA）でBunテスト、ビルド、生成されたエントリのimport、npm pack dry-runを行う。配布先はGitHub Packagesを予定。リリース・公開ワークフローはこのPRでは起動しない。
+共通CI（yohi/.githubの固定SHA）で型検査、Bunテスト、ビルド、生成されたエントリのimport、npm pack dry-runを行う。配布先はGitHub Packagesを予定。リリース・公開ワークフローはこのPRでは起動しない。

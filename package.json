@@ -15,7 +15,8 @@
   "scripts": {
     "test": "bun test tests",
     "build": "bun build src/index.ts --target=node --format=esm --outfile=dist/server.js",
-    "verify": "bun run test && bun run build && node --input-type=module -e \"import p from './dist/server.js'; if (p.id !== 'opencode-codegraph-autoinit' || typeof p.setup !== 'function') process.exit(1)\" && npm pack --dry-run --ignore-scripts"
+    "verify": "bun run typecheck && bun run test && bun run build && node --input-type=module -e \"import p from './dist/server.js'; if (p.id !== 'opencode-codegraph-autoinit' || typeof p.setup !== 'function') process.exit(1)\" && npm pack --dry-run --ignore-scripts",
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -23,5 +24,9 @@
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
   }
 }
