@@ -1,0 +1,15 @@
+name: CI
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: yohi/.github/.github/workflows/common-ci-bun.yml@926a5360f38a9daf9bcb59cfb60c5cf2a178428d
+    with:
+      bun_version: "1.4.5"
+      commands: bun run verify
