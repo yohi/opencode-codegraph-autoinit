@@ -32,13 +32,13 @@ case "$1" in
     test ! -t 0
     printf '%s\\n' "$PWD" >> "$CALLS"
     sleep 0.2
-    if [ "${FAIL_INIT:-0}" = 1 ]; then exit 8; fi
+    if [ "\${FAIL_INIT:-0}" = 1 ]; then exit 8; fi
     mkdir .codegraph
     printf fixture > .codegraph/codegraph.db
     ;;
   status)
     test "$2" = "--json" && test "$3" = "$PWD"
-    printf '{"initialized":true,"projectPath":"%s","indexPath":"%s/.codegraph","index":{"state":"%s"}}\\n' "$PWD" "$PWD" "${INDEX_STATE:-complete}"
+    printf '{"initialized":true,"projectPath":"%s","indexPath":"%s/.codegraph","index":{"state":"%s"}}\\n' "$PWD" "$PWD" "\${INDEX_STATE:-complete}"
     ;;
   *) exit 9 ;;
 esac
